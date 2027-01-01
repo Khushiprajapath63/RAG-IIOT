@@ -1,0 +1,20 @@
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from evt import evt_threshold
+
+
+@pytest.mark.parametrize("target", [0.005, 0.01, 0.025, 0.05])
+def test_achieved_fpr_matches_target(target):
+    errors = np.random.default_rng(0).lognormal(size=100_000)
+    threshold = evt_threshold(errors[:50_000], target)
+    assert (errors[50_000:] > threshold).mean() == pytest.approx(target, rel=0.2)
+
+
+def test_target_larger_than_tail_is_rejected():
+    with pytest.raises(ValueError):
+        evt_threshold(np.random.default_rng(0).random(1000), target_fpr=0.2)

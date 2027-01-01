@@ -1,99 +1,42 @@
-
+"""Evaluate the hybrid detector only on rows that no model was trained on."""
+import joblib
 import pandas as pd
-import numpy as np
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score
-)
+from sklearn.metrics import accuracy_score, f1_score
+from sklearn.model_selection import train_test_split
 
 from hybrid_detector import predict_traffic
 
-# Load dataset
-df = pd.read_csv("processed/cleaned_dataset.csv")
+UNKNOWN = ["MITM", "Fingerprinting"]
 
-# Separate traffic groups
-unknown_types = ["MITM", "Fingerprinting"]
+df = pd.read_csv("processed/cleaned_dataset.csv", low_memory=False)
+known = df[~df["Attack_type"].isin(UNKNOWN)]
 
-normal_df = df[df["Attack_type"] == "Normal"].copy()
-known_df = df[
-    (~df["Attack_type"].isin(unknown_types)) &
-    (df["Attack_type"] != "Normal")
-].copy()
-
-unknown_df = df[
-    df["Attack_type"].isin(unknown_types)
-].copy()
-
-# Evaluate all groups
-test_df = pd.concat(
-    [normal_df, known_df, unknown_df]
-).reset_index(drop=True)
-
-print("Evaluating hybrid detector...")
-predictions = predict_traffic(test_df)
-
-test_df["SVM_prediction"] = predictions["svm_prediction"]
-test_df["Anomaly"] = predictions["is_anomaly"]
-test_df["Final_status"] = predictions["final_status"]
-
-# 1. Normal false-positive rate
-normal_results = test_df[
-    test_df["Attack_type"] == "Normal"
-]
-
-normal_fp = (
-    normal_results["Anomaly"].sum() /
-    len(normal_results)
-) * 100
-
-# 2. Unknown attack detection
-unknown_results = test_df[
-    test_df["Attack_type"].isin(unknown_types)
-]
-
-unknown_detection = (
-    unknown_results["Anomaly"].sum() /
-    len(unknown_results)
-) * 100
-
-# 3. Known attack classification
-known_results = test_df[
-    ~test_df["Attack_type"].isin(unknown_types)
-]
-
-known_accuracy = accuracy_score(
-    known_results["Attack_type"],
-    known_results["SVM_prediction"]
+# Rebuild the training split of tune_svm.py (same sample, same seed)
+svm_sample = known.groupby("Attack_type").sample(n=4000, random_state=42)
+svm_train, _ = train_test_split(
+    svm_sample, test_size=0.2, random_state=42, stratify=svm_sample["Attack_type"]
 )
+used = set(svm_train.index) | set(joblib.load("processed/vae_v4_used_rows.pkl"))
 
-known_f1 = f1_score(
-    known_results["Attack_type"],
-    known_results["SVM_prediction"],
-    average="macro"
-)
+test_df = df[~df.index.isin(used)].reset_index(drop=True)
+results = pd.concat([test_df[["Attack_type"]], predict_traffic(test_df)], axis=1)
+results["flagged_unknown"] = results["final_status"] == "Potential Unknown Attack"
+results["alarm"] = results["final_status"] != "Normal"
+# Rows with every feature at zero carry no information to classify
+features = [c for c in df.columns if c not in ("Attack_label", "Attack_type")]
+results["blank"] = (test_df[features] == 0).all(axis=1)
 
-# Results
-print("\n===== HYBRID EVALUATION =====")
+print("\n===== HYBRID EVALUATION (unseen rows) =====")
+print((results.groupby("Attack_type")[["is_anomaly", "alarm", "flagged_unknown", "blank"]]
+       .mean() * 100).round(2).assign(rows=results["Attack_type"].value_counts()))
+print("\nis_anomaly: normal-traffic VAE fires | alarm: final status is not Normal")
+print("flagged_unknown: final status is Potential Unknown Attack | all in %")
 
-print(f"Normal false-positive rate: {normal_fp:.2f}%")
-print(f"Unknown attack detection rate: {unknown_detection:.2f}%")
-print(f"Known attack classification accuracy: {known_accuracy * 100:.2f}%")
-print(f"Known attack macro F1: {known_f1:.4f}")
+known_rows = results[~results["Attack_type"].isin(UNKNOWN)]
+for column in ("svm_prediction", "final_status"):
+    print(f"\nKnown traffic, {column}: "
+          f"accuracy {accuracy_score(known_rows['Attack_type'], known_rows[column]):.2%}, "
+          f"macro F1 {f1_score(known_rows['Attack_type'], known_rows[column], average='macro', labels=sorted(known_rows['Attack_type'].unique())):.4f}")
 
-print("\n===== KNOWN ATTACK CLASSIFICATION REPORT =====")
-
-print(classification_report(
-    known_results["Attack_type"],
-    known_results["SVM_prediction"],
-    zero_division=0
-))
-
-# Save results
-test_df.to_csv(
-    "processed/full_hybrid_results.csv",
-    index=False
-)
-
+results.to_csv("processed/full_hybrid_results.csv", index=False)
 print("\nSaved: processed/full_hybrid_results.csv")

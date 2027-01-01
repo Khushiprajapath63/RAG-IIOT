@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.stats import genpareto
 
+from evt import evt_threshold
+
 print("Calibrating EVT for VAE Experiment 3...")
 
 # Load calibration errors
@@ -25,12 +27,7 @@ shape, loc, scale = genpareto.fit(
 target_probability = 0.025
 
 # Calculate threshold
-threshold = u + genpareto.ppf(
-    1 - target_probability,
-    shape,
-    loc=0,
-    scale=scale
-)
+threshold = evt_threshold(errors, target_probability)
 
 # Save threshold
 np.save(

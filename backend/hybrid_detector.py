@@ -1,157 +1,55 @@
-
-import numpy as np
-import pandas as pd
-import torch
-import torch.nn as nn
 import joblib
-import pickle
+import pandas as pd
 
-# -----------------------------
-# Load SVM
-# -----------------------------
+from vae_detector import VAEDetector
+
 svm = joblib.load("models/svm_tuned_model.pkl")
 svm_scaler = joblib.load("models/svm_tuned_scaler.pkl")
-
-# -----------------------------
-# Load VAE
-# -----------------------------
-with open("models/vae_features.pkl", "rb") as f:
-    vae_features = pickle.load(f)
-
-with open("models/vae_scaler.pkl", "rb") as f:
-    vae_scaler = pickle.load(f)
-
-threshold = float(np.load("models/evt_threshold.npy"))
+normal_vae = VAEDetector.load("models/vae_v4_normal.pth")
+known_vae = VAEDetector.load("models/vae_v4_known.pth")
 
 
-class VAE(nn.Module):
-    def __init__(self, input_dim, latent_dim):
-        super().__init__()
+def final_status(svm_prediction, is_anomaly, is_unfamiliar):
+    """Combine the three model outputs for one row.
 
-        self.encoder = nn.Sequential(
-            nn.Linear(input_dim, 64),
-            nn.ReLU()
-        )
-
-        self.mean = nn.Linear(64, latent_dim)
-        self.log_var = nn.Linear(64, latent_dim)
-
-        self.decoder = nn.Sequential(
-            nn.Linear(latent_dim, 64),
-            nn.ReLU(),
-            nn.Linear(64, input_dim)
-        )
-
-    def forward(self, x):
-        encoded = self.encoder(x)
-        mu = self.mean(encoded)
-        log_var = self.log_var(encoded)
-        z = mu + torch.randn_like(mu) * torch.exp(0.5 * log_var)
-
-        return self.decoder(z), mu, log_var
+    The SVM can only answer with a class it was trained on, so it gives unknown
+    attacks the name of a known one. The known-traffic VAE overrides it. The
+    normal-traffic VAE decides whether there is an alarm at all.
+    """
+    if not is_anomaly:
+        return "Normal"
+    if is_unfamiliar or svm_prediction == "Normal":
+        return "Potential Unknown Attack"
+    return svm_prediction
 
 
-checkpoint = torch.load(
-    "models/vae_model.pth",
-    map_location="cpu"
-)
-
-vae = VAE(
-    checkpoint["input_dim"],
-    checkpoint["latent_dim"]
-)
-
-vae.load_state_dict(checkpoint["state_dict"])
-vae.eval()
-
-
-# -----------------------------
-# Hybrid prediction function
-# -----------------------------
 def predict_traffic(data):
+    svm_input = svm_scaler.transform(data[list(svm_scaler.feature_names_in_)])
+    svm_prediction = svm.predict(svm_input)
+    scores = svm.decision_function(svm_input)
 
-    # Check required features
-    missing = [f for f in vae_features if f not in data.columns]
+    errors = normal_vae.errors(data)
+    anomaly = errors > normal_vae.threshold
+    unfamiliar = known_vae.is_anomaly(data)
 
-    if missing:
-        raise ValueError(f"Missing features: {missing}")
-
-    # SVM prediction
-    svm_input = data[vae_features].to_numpy(dtype=np.float32)
-
-    svm_scaled = svm_scaler.transform(
-    pd.DataFrame(svm_input, columns=vae_features)
-    )
-    svm_prediction = svm.predict(svm_scaled)
-
-    decision_scores = svm.decision_function(svm_scaled)
-
-    # Decision score (not a calibrated probability)
-    if decision_scores.ndim == 1:
-        confidence = np.abs(decision_scores)
-    else:
-        confidence = np.max(decision_scores, axis=1)
-
-    # VAE anomaly detection
-    vae_input = vae_scaler.transform(
-    data[vae_features].to_numpy(dtype=np.float32)
-    )
-
-    tensor = torch.tensor(vae_input, dtype=torch.float32)
-
-    with torch.no_grad():
-        encoded = vae.encoder(tensor)
-        mu = vae.mean(encoded)
-        reconstructed = vae.decoder(mu)
-
-        errors = torch.mean(
-            (tensor - reconstructed) ** 2,
-            dim=1
-        ).numpy()
-
-    anomaly = errors > threshold
-
-    # Combine results
-    results = []
-
-    for i in range(len(data)):
-
-        if anomaly[i]:
-            if svm_prediction[i] == "Normal":
-                status = "Potential Unknown Attack"
-            else:
-                status = "Known Attack + Anomalous"
-        else:
-            status = svm_prediction[i]
-
-        results.append({
-            "svm_prediction": svm_prediction[i],
-            "svm_decision_score": round(float(confidence[i]), 4),
-            "reconstruction_error": round(float(errors[i]), 6),
-            "is_anomaly": bool(anomaly[i]),
-            "final_status": status
-        })
-
-    return pd.DataFrame(results)
+    return pd.DataFrame({
+        "svm_prediction": svm_prediction,
+        # Decision score (not a calibrated probability)
+        "svm_decision_score": scores.max(axis=1).round(4),
+        "reconstruction_error": errors.round(6),
+        "is_anomaly": anomaly,
+        "is_unfamiliar": unfamiliar,
+        "final_status": [
+            final_status(*row) for row in zip(svm_prediction, anomaly, unfamiliar)
+        ],
+    })
 
 
-# -----------------------------
-# Test on sample traffic
-# -----------------------------
 if __name__ == "__main__":
-
-    df = pd.read_csv("processed/cleaned_dataset.csv")
-
-    sample = df.sample(10, random_state=42)
-
-    predictions = predict_traffic(sample)
+    df = pd.read_csv("processed/cleaned_dataset.csv", low_memory=False)
+    predictions = predict_traffic(df.sample(10, random_state=42))
 
     print("\n===== HYBRID DETECTOR RESULTS =====")
     print(predictions.to_string(index=False))
-
-    predictions.to_csv(
-        "processed/hybrid_test_results.csv",
-        index=False
-    )
-
+    predictions.to_csv("processed/hybrid_test_results.csv", index=False)
     print("\nSaved: processed/hybrid_test_results.csv")
