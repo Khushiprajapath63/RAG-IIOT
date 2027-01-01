@@ -2,6 +2,8 @@
 models for unknown ones. Train it with train_capture_hybrid.py and use it with
 scan_capture.py.
 """
+import os
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -50,8 +52,12 @@ class CaptureHybrid:
         }, index=table.index)
 
     def save(self, path):
+        # Replace the old model only once the new one is complete, so that an
+        # interrupted save cannot leave a broken file behind.
+        unfinished = f"{path}.tmp"
         joblib.dump({"svm": self.svm, "normal": self.normal_vae.to_dict(),
-                     "known": self.known_vae.to_dict()}, path)
+                     "known": self.known_vae.to_dict()}, unfinished)
+        os.replace(unfinished, path)
 
     @classmethod
     def load(cls, path):

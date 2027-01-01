@@ -19,6 +19,8 @@ from collections import defaultdict
 
 import dpkt
 
+from capture_features import read_capture
+
 WINDOW = 300          # seconds that a claim is remembered
 REQUEST_TIMEOUT = 5   # seconds in which a reply counts as an answer
 
@@ -32,6 +34,7 @@ class ArpSpoofDetector:
         self.claims = defaultdict(dict)  # MAC -> {IP: last time claimed}
         self.flagged = {}                # MAC -> time of last suspicious reply
         self.alerts = []                 # (time, MAC, claimed IPs), one per device
+        self.last_cleanup = float("-inf")
 
     def update(self, time, frame):
         """Process one Ethernet frame; return True if a flagged device sent it."""
@@ -42,7 +45,22 @@ class ArpSpoofDetector:
         last = self.flagged.get(frame[6:12])
         return last is not None and time - last <= WINDOW
 
+    def _forget_old(self, time):
+        """Drop what is too old to matter, so long captures do not fill memory."""
+        if time - self.last_cleanup <= WINDOW:
+            return
+        self.last_cleanup = time
+        self.requests = {pair: t for pair, t in self.requests.items()
+                         if time - t <= REQUEST_TIMEOUT}
+        for mac, ips in list(self.claims.items()):
+            recent = {ip: t for ip, t in ips.items() if time - t <= WINDOW}
+            if recent:
+                self.claims[mac] = recent
+            else:
+                del self.claims[mac]
+
     def _arp(self, time, arp):
+        self._forget_old(time)
         if arp.op == ARP_REQUEST:
             self.requests[arp.spa, arp.tpa] = time
         if arp.spa == b"\0\0\0\0":  # a probe asks whether an address is free
@@ -69,11 +87,10 @@ class ArpSpoofDetector:
 def scan(path):
     """Return (packets, packets from flagged devices, seconds to alert, alerts)."""
     detector, packets, hits, start = ArpSpoofDetector(), 0, 0, None
-    with open(path, "rb") as f:
-        for time, frame in dpkt.pcap.UniversalReader(f):
-            start = time if start is None else start
-            packets += 1
-            hits += detector.update(time, frame)
+    for time, frame, _ in read_capture(path):
+        start = time if start is None else start
+        packets += 1
+        hits += detector.update(time, frame)
     delay = detector.alerts[0][0] - start if detector.alerts else None
     return packets, hits, delay, detector.alerts
 

@@ -15,6 +15,8 @@ MIN_SHARE = 0.05  # do not list an alert for under 5% of a device's packets
 def scan(path, model):
     """Return {(device, alert): (estimated packets, share of its packets)}."""
     table = extract(path)
+    if table.empty:
+        return {}
     table["status"] = model.predict(table)["final_status"]
     sent = table.groupby("sender")["weight"].sum()
     found = table[table["status"] != "Normal"].groupby(["sender", "status"])["weight"].sum()
