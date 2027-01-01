@@ -1,20 +1,11 @@
 
 import numpy as np
-from scipy.stats import genpareto
 
-errors = np.load("processed/vae_normal_val_errors.npy")
+from evt import evt_threshold
 
-u = np.quantile(errors, 0.95)
-excess = errors[errors > u] - u
+errors = np.load("processed/vae_normal_cal_errors.npy")
 
-shape, loc, scale = genpareto.fit(excess, floc=0)
-
-threshold = u + genpareto.ppf(
-    0.975,
-    shape,
-    loc=0,
-    scale=scale
-)
+threshold = evt_threshold(errors, 0.025)
 
 np.save("models/evt_threshold.npy", threshold)
 
