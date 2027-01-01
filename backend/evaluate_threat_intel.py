@@ -13,9 +13,9 @@ from threat_intel import KNOWLEDGE, ThreatIntel
 
 
 def rank(intel, question, accept):
-    """Position of the first correct technique, starting at 1."""
+    """Position of the first correct technique, starting at 1, or inf if missed."""
     found = [t["id"] for t, _ in intel.search(question, limit=len(intel.techniques))]
-    return min((found.index(a) + 1 for a in accept if a in found), default=len(found) + 1)
+    return min((found.index(a) + 1 for a in accept if a in found), default=float("inf"))
 
 
 def main():

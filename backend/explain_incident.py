@@ -13,30 +13,35 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from alert_profiles import ARP_SPOOFING, ENTERPRISE, PROFILES
-from arp_spoof_detector import ARP_REPLY, scan as scan_arp
+from arp_spoof_detector import ARP_REPLY, ARP_REQUEST, REQUEST_TIMEOUT, scan as scan_arp
 from capture_features import extract, parse, read_capture
 from capture_hybrid import CaptureHybrid
 from scan_capture import scan
 from threat_intel import ThreatIntel
 
+MODEL = Path(__file__).parent / "models" / "capture_hybrid.pkl"
 # A search result below this similarity is not shown. Chosen by looking at a few
 # searches; it is not a probability.
 MIN_SIMILARITY = 0.20
-# One or two replies can be honest answers to a question, so they do not count.
+# A few unrequested replies also happen on a healthy network.
 MIN_FORGED_REPLIES = 3
 
 
 def spoofing_victims(path, claims):
     """Return {MAC: {spoofer MAC: forged ARP replies it was sent}}.
 
-    `claims` is {spoofer MAC: addresses it claimed}.
+    `claims` is {spoofer MAC: addresses it claimed}. Replies that the receiver had
+    just asked for are not counted, because they can be honest.
     """
-    sent = defaultdict(Counter)
-    for _, frame, _ in read_capture(path):
+    sent, asked = defaultdict(Counter), {}
+    for time, frame, _ in read_capture(path):
         arp = parse(frame)[5] if len(frame) >= 14 else None
         spoofer = frame[6:12].hex(":")
+        if arp and arp[0] == ARP_REQUEST:
+            asked[frame[6:12], frame[38:42]] = time
         if (arp and arp[0] == ARP_REPLY and not frame[0] & 1
-                and socket.inet_ntoa(arp[1]) in claims.get(spoofer, ())):
+                and socket.inet_ntoa(arp[1]) in claims.get(spoofer, ())
+                and time - asked.get((frame[:6], arp[1]), float("-inf")) > REQUEST_TIMEOUT):
             sent[frame[:6].hex(":")][spoofer] += 1
     return {mac: {s: n for s, n in counts.items() if n >= MIN_FORGED_REPLIES}
             for mac, counts in sent.items()}
@@ -82,7 +87,7 @@ def collect(path, model):
     victims = spoofing_victims(path, claims) if claims else {}
     for name, devices in alerts.items():
         for d in devices:
-            d["opened"] = opened[d["device"]]
+            d["opened"] = opened.get(d["device"], 0)  # absent if only ARP flagged it
             d["spoofed_by"] = victims.get(d["device"], {})
             if name not in PROFILES:
                 d["behaviour"] = behaviour(table[table["sender"] == d["device"]])
@@ -125,7 +130,7 @@ def _device(d):
     if "packets" in d:
         facts.append(f"about {d['packets']:,.0f} packets, {d['share']:.0%} of what it sent")
     if d["opened"] >= 1:
-        facts.append(f"tried to open about {d['opened']:,.0f} connections")
+        facts.append(f"sent about {d['opened']:,.0f} requests to open a TCP connection")
     facts += [f"was sent {n} forged ARP replies by {mac}, so it is probably a victim"
               for mac, n in d["spoofed_by"].items()]
     return f"- `{d['device']}`: {'; '.join(facts)}"
@@ -136,10 +141,12 @@ def explain_known(name, devices, intel):
     ids = profile["techniques"]
     lines = [f"## {profile['title']}", "", profile["meaning"], "", "**Devices involved:**", "",
              *map(_device, devices)]
-    if "opens" in profile:
+    if name != ARP_SPOOFING:
         lines += ["", "The model names the traffic, not the culprit, so attacker and target can "
-                  "both be listed. In this kind of attack, the one that opens the connections "
-                  f"is usually the {profile['opens']}."]
+                  "both be listed."]
+    if "opens" in profile:
+        lines[-1] += (" In this kind of attack, the one that opens the connections is usually "
+                      f"the {profile['opens']}.")
     label = {"direct": "ATT&CK for ICS match", "partial": "Closest in ATT&CK for ICS, "
              "not an exact match"}[profile["fit"]]
     lines += ["", f"**{label}:**", ""]
@@ -212,7 +219,9 @@ def main():
     parser.add_argument("captures", nargs="+")
     parser.add_argument("--out", help="save the report to this file instead of printing it")
     args = parser.parse_args()
-    model, intel = CaptureHybrid.load("models/capture_hybrid.pkl"), ThreatIntel()
+    if args.out and Path(args.out).resolve() in [Path(c).resolve() for c in args.captures]:
+        parser.error("--out would overwrite a capture")
+    model, intel = CaptureHybrid.load(MODEL), ThreatIntel()
     text = "\n".join(report(Path(path).name, collect(path, model), intel)
                      for path in args.captures)
     if args.out:

@@ -23,16 +23,16 @@ ENTERPRISE = {
 ARP_SPOOFING = "ARP spoofing (MITM)"
 
 
-def _flood(kind, how):
+def _flood(kind, how, **extra):
     return {
         "title": f"{kind} flood (denial of service)",
         "meaning": f"Someone sends {how} to overload a target, so that real "
                    "sensor data and commands can no longer get through.",
-        "opens": "attacker",
         "query": "flood of packets overwhelms a device so it stops responding, denial of service",
         "fit": "direct", "techniques": ["T0814"],
         "first_steps": ["Block or rate-limit the sender at the switch or firewall.",
                         "Check that the targeted device still answers and still reports data."],
+        **extra,
     }
 
 
@@ -47,9 +47,10 @@ PROFILES = {
                         "Clear the ARP tables of the affected devices.",
                         "Treat passwords sent unencrypted during the attack as stolen."],
     },
-    "DDoS HTTP Flood Attacks": _flood("HTTP", "large numbers of web requests"),
+    "DDoS HTTP Flood Attacks": _flood("HTTP", "large numbers of web requests", opens="attacker"),
     "DDoS ICMP Flood Attacks": _flood("ICMP", "large numbers of ping packets"),
-    "DDoS TCP SYN Flood Attacks": _flood("TCP SYN", "large numbers of half-open connections"),
+    "DDoS TCP SYN Flood Attacks": _flood("TCP SYN", "large numbers of half-open connections",
+                                         opens="attacker"),
     "DDoS UDP Flood Attacks": _flood("UDP", "large numbers of UDP packets"),
     "Port Scanning attack": {
         "title": "Port scan",
