@@ -3,8 +3,7 @@ import pandas as pd
 
 from vae_detector import load_bundle
 
-svm = joblib.load("models/svm_tuned_model.pkl")
-svm_scaler = joblib.load("models/svm_tuned_scaler.pkl")
+svm = joblib.load("models/svm_log_pipeline.pkl")
 vae_bundle = load_bundle("models/vae_v4.pth")
 normal_vae, known_vae = vae_bundle["normal"], vae_bundle["known"]
 
@@ -13,10 +12,10 @@ def final_status(svm_prediction, is_anomaly, is_unfamiliar):
     """Combine the three model outputs for one row.
 
     The SVM can only answer with a class it was trained on, so it gives unknown
-    attacks the name of a known one. The known-traffic VAE overrides it. The
-    normal-traffic VAE decides whether there is an alarm at all.
+    attacks the name of a known one. The known-traffic VAE overrides it. There
+    is an alarm when either the SVM or the normal-traffic VAE sees an attack.
     """
-    if not is_anomaly:
+    if svm_prediction == "Normal" and not is_anomaly:
         return "Normal"
     if is_unfamiliar or svm_prediction == "Normal":
         return "Potential Unknown Attack"
@@ -24,7 +23,7 @@ def final_status(svm_prediction, is_anomaly, is_unfamiliar):
 
 
 def predict_traffic(data):
-    svm_input = svm_scaler.transform(data[list(svm_scaler.feature_names_in_)])
+    svm_input = data[list(svm.feature_names_in_)]
     svm_prediction = svm.predict(svm_input)
     scores = svm.decision_function(svm_input)
 

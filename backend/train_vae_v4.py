@@ -40,9 +40,11 @@ print("Training normal detector...")
 train, calibration = split(df[df["Attack_type"] == "Normal"])
 used = set(train.index) | set(calibration.index)
 normal_vae = VAEDetector([f for f in features if f not in NOISE], weight_features=True).fit(
-    train, calibration, epochs=40
+    train, calibration, epochs=40, target_fpr=0.005
 )
 
+# target_fpr here is the share of known traffic that will be called unknown.
+# Raising it labels more unknown attacks, at the cost of more wrong labels.
 print("Training known-traffic detector...")
 known = df[~df["Attack_type"].isin(UNKNOWN)]
 # The timestamp and checksum columns stay here: whether they are filled at all
@@ -51,7 +53,7 @@ train, calibration = split(
     known.groupby("Attack_type").sample(n=6000, random_state=42))
 used |= set(train.index) | set(calibration.index)
 known_vae = VAEDetector(features).fit(
-    train, calibration, epochs=15
+    train, calibration, epochs=40, target_fpr=0.04
 )
 
 # evaluate_hybrid.py skips the used rows so that it only scores unseen traffic.
