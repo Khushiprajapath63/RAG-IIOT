@@ -39,6 +39,8 @@ def measure(result, weights):
 
     def share(name, column):
         rows = result["label"].str.startswith(name).to_numpy()
+        if not rows.any():
+            return np.nan  # that capture is not in the folder
         return np.average(result[column][rows], weights=weights[rows])
 
     return pd.Series({

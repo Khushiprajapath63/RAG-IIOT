@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import dpkt
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from arp_spoof_detector import ArpSpoofDetector, scan
@@ -61,6 +62,19 @@ def test_old_requests_and_claims_are_forgotten():
     assert len(detector.claims) < 100
 
 
+def test_old_addresses_of_one_device_are_forgotten():
+    detector, _ = run(*[(t * 10, arp(1, A, f"10.0.{t // 256}.{t % 256}", "10.0.0.1"))
+                        for t in range(1000)])
+    assert len(detector.claims[A]) < 100
+
+
+def test_cleanup_continues_after_the_clock_is_set_back():
+    detector, _ = run((1e9, arp(1, A, "10.0.0.1", "10.0.0.2")),
+                      *[(t * 10, arp(1, A, f"10.0.{t // 256}.{t % 256}", "10.0.0.1"))
+                        for t in range(1000)])
+    assert len(detector.claims[A]) < 100
+
+
 def test_capture_cut_off_in_the_middle_of_a_packet(tmp_path):
     path = tmp_path / "cut.pcap"
     with open(path, "wb") as f:
@@ -69,5 +83,6 @@ def test_capture_cut_off_in_the_middle_of_a_packet(tmp_path):
             writer.writepkt(arp(2, EVIL, ip, "10.0.0.1"), ts=t + 1)
     data = path.read_bytes()
     path.write_bytes(data + b"\0" * 7)  # an incomplete packet header
-    assert scan(path)[0] == 3
-    assert len(scan(path)[3]) == 1
+    with pytest.warns(UserWarning, match="cut off"):
+        assert scan(path)[0] == 3
+        assert len(scan(path)[3]) == 1

@@ -47,13 +47,13 @@ class ArpSpoofDetector:
 
     def _forget_old(self, time):
         """Drop what is too old to matter, so long captures do not fill memory."""
-        if time - self.last_cleanup <= WINDOW:
+        if abs(time - self.last_cleanup) <= WINDOW:  # abs: clocks can be set back
             return
         self.last_cleanup = time
         self.requests = {pair: t for pair, t in self.requests.items()
-                         if time - t <= REQUEST_TIMEOUT}
+                         if abs(time - t) <= WINDOW}
         for mac, ips in list(self.claims.items()):
-            recent = {ip: t for ip, t in ips.items() if time - t <= WINDOW}
+            recent = {ip: t for ip, t in ips.items() if abs(time - t) <= WINDOW}
             if recent:
                 self.claims[mac] = recent
             else:
