@@ -38,6 +38,18 @@ def load(path):
     return table
 
 
+def load_all():
+    """Read every capture under the folder given on the command line."""
+    folder = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_FOLDER)
+    paths = sorted(folder.rglob("*.pcap"))
+    if not paths:
+        raise SystemExit(f"No .pcap files under {folder}")
+    print(f"Reading {len(paths)} captures...")
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        data = pd.concat(pool.map(load, paths), ignore_index=True)
+    return data
+
+
 def fit(table, **options):
     weight = options.pop("weight_features")
     return VAEDetector(FEATURES, weight).fit(
@@ -50,13 +62,7 @@ def is_unknown(table, normal_vae, known_vae):
 
 
 def main():
-    folder = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_FOLDER)
-    paths = sorted(folder.rglob("*.pcap"))
-    if not paths:
-        raise SystemExit(f"No .pcap files under {folder}")
-    print(f"Reading {len(paths)} captures...")
-    with ProcessPoolExecutor(max_workers=4) as pool:
-        data = pd.concat(pool.map(load, paths), ignore_index=True)
+    data = load_all()
 
     print("Training normal detector...")
     normal_vae = fit(data[data["kind"] == "normal"], weight_features=True, target_fpr=0.005)
