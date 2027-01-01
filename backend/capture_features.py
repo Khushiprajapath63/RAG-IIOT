@@ -8,6 +8,7 @@ No address, port number, checksum or time is stored as a feature, so a model
 cannot recognise a capture file by them.
 """
 import random
+import warnings
 from collections import Counter, defaultdict, deque
 from itertools import islice
 
@@ -129,7 +130,7 @@ def read_capture(path):
             for time, frame in dpkt.pcap.UniversalReader(f):
                 yield time, frame, len(frame)
         except dpkt.dpkt.NeedData:
-            return  # the capture was cut off in the middle of a packet
+            warnings.warn(f"{path} is cut off; only the packets before that were read")
 
 
 def extract(path, per_protocol=3000, seed=42):

@@ -15,6 +15,8 @@ MIN_SHARE = 0.05  # do not list an alert for under 5% of a device's packets
 def scan(path, model):
     """Return {(device, alert): (estimated packets, share of its packets)}."""
     table = extract(path)
+    if table.empty:
+        return {}
     table["status"] = model.predict(table)["final_status"]
     sent = table.groupby("sender")["weight"].sum()
     found = table[table["status"] != "Normal"].groupby(["sender", "status"])["weight"].sum()
@@ -29,7 +31,11 @@ def main():
     for path in sys.argv[1:]:
         print(f"\n{path}")
         alerts = scan(path, model)
-        for _, mac, addresses in scan_arp(path)[3]:
+        packets, _, _, spoofing = scan_arp(path)
+        if not packets:
+            print("  Nothing scanned: the capture has no readable packets")
+            continue
+        for _, mac, addresses in spoofing:
             print(f"  {mac}  ARP spoofing (MITM), claims {', '.join(addresses)}")
         for (mac, status), (count, part) in sorted(alerts.items(), key=lambda a: -a[1][0]):
             print(f"  {mac}  {status}: about {count:,.0f} packets, {part:.0%} of what it sent")
