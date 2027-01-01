@@ -1,12 +1,12 @@
 import joblib
 import pandas as pd
 
-from vae_detector import VAEDetector
+from vae_detector import load_bundle
 
 svm = joblib.load("models/svm_tuned_model.pkl")
 svm_scaler = joblib.load("models/svm_tuned_scaler.pkl")
-normal_vae = VAEDetector.load("models/vae_v4_normal.pth")
-known_vae = VAEDetector.load("models/vae_v4_known.pth")
+vae_bundle = load_bundle("models/vae_v4.pth")
+normal_vae, known_vae = vae_bundle["normal"], vae_bundle["known"]
 
 
 def final_status(svm_prediction, is_anomaly, is_unfamiliar):

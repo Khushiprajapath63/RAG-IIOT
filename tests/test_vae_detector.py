@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from vae_detector import VAEDetector
+from vae_detector import VAEDetector, load_bundle, save_bundle
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +26,7 @@ def detector(traffic):
 
 
 def test_false_positive_rate_is_near_target(detector, traffic):
-    assert detector.is_anomaly(traffic[4500:]).mean() < 0.05
+    assert detector.is_anomaly(traffic[4500:]).mean() == pytest.approx(0.025, abs=0.015)
 
 
 def test_feature_constant_in_training_still_reveals_an_attack(detector, traffic):
@@ -35,7 +35,9 @@ def test_feature_constant_in_training_still_reveals_an_attack(detector, traffic)
 
 
 def test_save_and_load_give_the_same_errors(detector, traffic, tmp_path):
-    detector.save(tmp_path / "vae.pth")
-    loaded = VAEDetector.load(tmp_path / "vae.pth")
+    save_bundle(tmp_path / "vae.pth", detector, detector, [3, 5], "abc")
+    bundle = load_bundle(tmp_path / "vae.pth")
+    assert bundle["used_rows"] == [3, 5] and bundle["dataset_sha256"] == "abc"
+    loaded = bundle["normal"]
     np.testing.assert_allclose(loaded.errors(traffic), detector.errors(traffic))
     assert loaded.threshold == detector.threshold

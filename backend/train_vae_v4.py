@@ -7,17 +7,19 @@ MITM and Fingerprinting are never used for training or calibration.
 """
 import os
 
-import joblib
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from vae_detector import VAEDetector
+from vae_detector import VAEDetector, file_sha256, save_bundle
 
 UNKNOWN = ["MITM", "Fingerprinting"]
 # Per-packet noise and counters, which say nothing about normal behaviour.
 NOISE = ["tcp.checksum", "icmp.checksum", "tcp.ack_raw", "icmp.transmit_timestamp"]
 
-df = pd.read_csv("processed/cleaned_dataset.csv", low_memory=False)
+DATASET = "processed/cleaned_dataset.csv"
+
+dataset_sha256 = file_sha256(DATASET)
+df = pd.read_csv(DATASET, low_memory=False)
 os.makedirs("models", exist_ok=True)
 
 features = [
@@ -37,9 +39,9 @@ def split(rows):
 print("Training normal detector...")
 train, calibration = split(df[df["Attack_type"] == "Normal"])
 used = set(train.index) | set(calibration.index)
-VAEDetector([f for f in features if f not in NOISE], weight_features=True).fit(
+normal_vae = VAEDetector([f for f in features if f not in NOISE], weight_features=True).fit(
     train, calibration, epochs=40
-).save("models/vae_v4_normal.pth")
+)
 
 print("Training known-traffic detector...")
 known = df[~df["Attack_type"].isin(UNKNOWN)]
@@ -48,10 +50,10 @@ known = df[~df["Attack_type"].isin(UNKNOWN)]
 train, calibration = split(
     known.groupby("Attack_type").sample(n=6000, random_state=42))
 used |= set(train.index) | set(calibration.index)
-VAEDetector(features).fit(
+known_vae = VAEDetector(features).fit(
     train, calibration, epochs=15
-).save("models/vae_v4_known.pth")
+)
 
-# evaluate_hybrid.py skips these rows so that it only scores unseen traffic.
-joblib.dump(sorted(used), "processed/vae_v4_used_rows.pkl")
-print("Saved models/vae_v4_normal.pth and models/vae_v4_known.pth")
+# evaluate_hybrid.py skips the used rows so that it only scores unseen traffic.
+save_bundle("models/vae_v4.pth", normal_vae, known_vae, sorted(used), dataset_sha256)
+print("Saved models/vae_v4.pth")

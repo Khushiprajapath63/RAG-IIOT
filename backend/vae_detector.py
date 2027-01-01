@@ -1,4 +1,7 @@
 """VAE + EVT anomaly detector used by train_vae_v4.py and hybrid_detector.py."""
+import hashlib
+import os
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -98,23 +101,48 @@ class VAEDetector:
     def is_anomaly(self, data):
         return self.errors(data) > self.threshold
 
-    def save(self, path):
-        torch.save({
+    def to_dict(self):
+        # Only tensors and plain values, so torch.load(weights_only=True) works
+        return {
             "features": self.features, "weight_features": self.weight_features,
-            "scaler_mean": self.scaler.mean_, "scaler_scale": self.scaler.scale_,
-            "weights": self.weights, "threshold": self.threshold,
-            "state_dict": self.model.state_dict(),
-        }, path)
+            "scaler_mean": torch.from_numpy(self.scaler.mean_),
+            "scaler_scale": torch.from_numpy(self.scaler.scale_),
+            "weights": torch.from_numpy(np.asarray(self.weights)),
+            "threshold": self.threshold, "state_dict": self.model.state_dict(),
+        }
 
     @classmethod
-    def load(cls, path):
-        saved = torch.load(path, map_location="cpu", weights_only=False)
+    def from_dict(cls, saved):
         detector = cls(saved["features"], saved["weight_features"])
         detector.scaler = StandardScaler()
-        detector.scaler.mean_ = saved["scaler_mean"]
-        detector.scaler.scale_ = saved["scaler_scale"]
+        detector.scaler.mean_ = saved["scaler_mean"].numpy()
+        detector.scaler.scale_ = saved["scaler_scale"].numpy()
         detector.scaler.n_features_in_ = len(saved["features"])
-        detector.weights, detector.threshold = saved["weights"], saved["threshold"]
+        detector.weights = saved["weights"].numpy()
+        detector.threshold = saved["threshold"]
         detector.model = VAE(len(saved["features"]))
         detector.model.load_state_dict(saved["state_dict"])
         return detector
+
+
+def file_sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def save_bundle(path, normal, known, used_rows, dataset_sha256):
+    """Save everything from one training run in one file, replaced atomically."""
+    torch.save({
+        "normal": normal.to_dict(), "known": known.to_dict(),
+        "used_rows": [int(row) for row in used_rows],
+        "dataset_sha256": dataset_sha256,
+    }, f"{path}.tmp")
+    os.replace(f"{path}.tmp", path)
+
+
+def load_bundle(path):
+    """Return the saved dict with "normal" and "known" as VAEDetectors."""
+    bundle = torch.load(path, map_location="cpu", weights_only=True)
+    for name in ("normal", "known"):
+        bundle[name] = VAEDetector.from_dict(bundle[name])
+    return bundle

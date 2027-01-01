@@ -23,13 +23,14 @@ def evt_threshold(errors, target_fpr=0.025, tail_start=0.95):
         raise ValueError("Too few distinct tail errors to fit EVT")
 
     tail_fraction = len(excess) / len(errors)
-    if not 0 < target_fpr <= tail_fraction:
+    if not 0 < target_fpr <= 1 - tail_start:
         raise ValueError(
-            f"target_fpr must be in (0, {tail_fraction:.4f}]; "
+            f"target_fpr must be in (0, {1 - tail_start:.4f}]; "
             "lower tail_start to allow a larger one"
         )
 
     shape, _, scale = genpareto.fit(excess, floc=0)
-    return float(u + genpareto.ppf(
-        1 - target_fpr / tail_fraction, shape, loc=0, scale=scale
-    ))
+    # Rounding and ties can leave the tail slightly smaller than the target;
+    # the threshold is then u itself.
+    p_tail = min(1, target_fpr / tail_fraction)
+    return float(u + genpareto.ppf(1 - p_tail, shape, loc=0, scale=scale))

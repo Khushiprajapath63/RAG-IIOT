@@ -1,22 +1,29 @@
 """Evaluate the hybrid detector only on rows that no model was trained on."""
-import joblib
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
-from hybrid_detector import predict_traffic
+from hybrid_detector import predict_traffic, vae_bundle
+from vae_detector import file_sha256
 
 UNKNOWN = ["MITM", "Fingerprinting"]
 
-df = pd.read_csv("processed/cleaned_dataset.csv", low_memory=False)
+DATASET = "processed/cleaned_dataset.csv"
+
+if file_sha256(DATASET) != vae_bundle["dataset_sha256"]:
+    raise SystemExit("The dataset changed since training; run train_vae_v4.py again.")
+
+df = pd.read_csv(DATASET, low_memory=False)
 known = df[~df["Attack_type"].isin(UNKNOWN)]
 
-# Rebuild the training split of tune_svm.py (same sample, same seed)
+# Rebuild the training split of tune_svm.py (same sample, same seed).
+# The split is by position, so keeping the original index here selects the same
+# rows as tune_svm.py and lets us exclude them from df.
 svm_sample = known.groupby("Attack_type").sample(n=4000, random_state=42)
 svm_train, _ = train_test_split(
     svm_sample, test_size=0.2, random_state=42, stratify=svm_sample["Attack_type"]
 )
-used = set(svm_train.index) | set(joblib.load("processed/vae_v4_used_rows.pkl"))
+used = set(svm_train.index) | set(vae_bundle["used_rows"])
 
 test_df = df[~df.index.isin(used)].reset_index(drop=True)
 results = pd.concat([test_df[["Attack_type"]], predict_traffic(test_df)], axis=1)
