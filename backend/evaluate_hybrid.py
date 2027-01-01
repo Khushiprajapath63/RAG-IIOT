@@ -1,9 +1,10 @@
 """Evaluate the hybrid detector only on rows that no model was trained on."""
+import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
-from hybrid_detector import predict_traffic, vae_bundle
+from hybrid_detector import predict_traffic, svm_scaler, vae_bundle
 from vae_detector import file_sha256
 
 UNKNOWN = ["MITM", "Fingerprinting"]
@@ -23,6 +24,10 @@ svm_sample = known.groupby("Attack_type").sample(n=4000, random_state=42)
 svm_train, _ = train_test_split(
     svm_sample, test_size=0.2, random_state=42, stratify=svm_sample["Attack_type"]
 )
+# The scaler keeps the mean of the rows the SVM was trained on
+if not np.allclose(svm_train[svm_scaler.feature_names_in_].mean(), svm_scaler.mean_):
+    raise SystemExit("The SVM was trained on other rows; run tune_svm.py again.")
+
 used = set(svm_train.index) | set(vae_bundle["used_rows"])
 
 test_df = df[~df.index.isin(used)].reset_index(drop=True)

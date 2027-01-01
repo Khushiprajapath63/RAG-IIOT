@@ -30,7 +30,12 @@ def evt_threshold(errors, target_fpr=0.025, tail_start=0.95):
         )
 
     shape, _, scale = genpareto.fit(excess, floc=0)
-    # Rounding and ties can leave the tail slightly smaller than the target;
-    # the threshold is then u itself.
+    if tail_fraction < 0.8 * target_fpr:
+        raise ValueError(
+            f"Tied errors leave only {tail_fraction:.4f} above the tail start, "
+            f"too few for target_fpr={target_fpr}; lower tail_start"
+        )
+    # Rounding can leave the tail slightly smaller than the target; the
+    # threshold is then u itself.
     p_tail = min(1, target_fpr / tail_fraction)
     return float(u + genpareto.ppf(1 - p_tail, shape, loc=0, scale=scale))

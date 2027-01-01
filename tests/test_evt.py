@@ -25,3 +25,9 @@ def test_tail_slightly_smaller_than_target_is_accepted():
     u = np.quantile(errors, 0.95)
     assert (errors > u).mean() < 0.05
     assert evt_threshold(errors, 0.05) == pytest.approx(u)
+
+
+def test_heavily_tied_errors_are_rejected():
+    errors = np.concatenate([np.zeros(900), np.ones(80), np.linspace(2, 3, 20)])
+    with pytest.raises(ValueError, match="Tied"):
+        evt_threshold(errors, 0.05)
